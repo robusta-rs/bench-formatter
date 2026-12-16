@@ -1,0 +1,187 @@
+// Gets `WORK` ready for `bench.mjs`. Safe to run again: finished steps are skipped.
+//
+//   node setup.mjs [scenario...]
+//   node setup.mjs --refresh-excludes [scenario...]
+//
+// `--refresh-excludes` rewrites `excludes/<scenario>.txt` with the files a
+// compared tool cannot format. Run it after changing a scenario's `sha`.
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { availableParallelism } from "node:os";
+import { dirname, join } from "node:path";
+import {
+  CONFIGS,
+  GOOGLE_JAVA_FORMAT,
+  MAX_FILE_BYTES,
+  ROOT,
+  SCENARIOS,
+  TOOLS,
+  WORK,
+  configFile,
+  corpusDir,
+  fileList,
+} from "./config.mjs";
+
+const git = (cwd, ...args) =>
+  execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+
+function writeConfigs() {
+  mkdirSync(WORK, { recursive: true });
+  for (const [tool, config] of Object.entries(CONFIGS)) {
+    writeFileSync(configFile(tool), `${JSON.stringify(config, null, 2)}\n`);
+  }
+}
+
+async function downloadGoogleJavaFormat() {
+  const { jar, url, sha256 } = GOOGLE_JAVA_FORMAT;
+  if (existsSync(jar)) return;
+  console.log(`Downloading ${url}`);
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  const actual = createHash("sha256").update(bytes).digest("hex");
+  if (actual !== sha256) throw new Error(`${url}: expected sha256 ${sha256}, got ${actual}`);
+  mkdirSync(dirname(jar), { recursive: true });
+  writeFileSync(jar, bytes);
+}
+
+// A shallow checkout of the scenario's commit. A scenario with `files` checks
+// out only those, into a directory of its own.
+function checkout(s) {
+  const slug = s.repo.replace("/", "-");
+  const dir = join(WORK, "repos", `${slug}-${s.sha.slice(0, 10)}${s.files ? `-${s.name}` : ""}`);
+  const finished = join(dir, ".complete");
+  if (existsSync(finished)) return dir;
+  console.log(`Fetching ${s.repo} at ${s.sha}`);
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  git(dir, "init", "--quiet");
+  if (s.files) git(dir, "sparse-checkout", "set", "--no-cone", ...s.files.map((f) => `/${f}`));
+  const partial = s.files ? ["--filter=blob:none"] : [];
+  git(dir, "fetch", "--quiet", "--depth=1", ...partial, `https://github.com/${s.repo}.git`, s.sha);
+  git(dir, "checkout", "--quiet", "FETCH_HEAD");
+  writeFileSync(finished, "");
+  return dir;
+}
+
+const excludesFile = (s) => join(ROOT, "excludes", `${s.name}.txt`);
+
+// The paths in `excludes/<scenario>.txt`, each before an optional ` # comment`.
+function readExcludes(s) {
+  if (!existsSync(excludesFile(s))) return new Set();
+  const paths = readFileSync(excludesFile(s), "utf8")
+    .split("\n")
+    .map((line) => line.split(/\s#/)[0].trim());
+  return new Set(paths.filter((path) => path !== ""));
+}
+
+// The scenario's `files`, or the repository's tracked Java files: regular
+// files only, since a symbolic link leads outside the corpus or to a file
+// already in it.
+function corpusFiles(s, repo, excludes) {
+  if (s.files) return s.files;
+  return git(repo, "ls-files", "-z", "--", "*.java")
+    .split("\0")
+    .filter((path) => {
+      if (path === "" || excludes.has(path)) return false;
+      const stat = lstatSync(join(repo, path), { throwIfNoEntry: false });
+      return stat !== undefined && stat.isFile() && stat.size <= MAX_FILE_BYTES;
+    });
+}
+
+// Copies the corpus to `pristine/`, which `restore` copies to `run/` before
+// each run, and lists it for google-java-format. Kept while the commit and
+// the files stay the same.
+function prepareCorpus(s, repo, excludes = readExcludes(s)) {
+  const files = corpusFiles(s, repo, excludes);
+  const dir = corpusDir(s);
+  const key = createHash("sha256")
+    .update([s.sha, ...files].join("\n"))
+    .digest("hex");
+  const keyFile = join(dir, "key");
+  if (existsSync(keyFile) && readFileSync(keyFile, "utf8") === key) return files;
+  console.log(`Copying ${files.length} files into the ${s.name} corpus`);
+  rmSync(dir, { recursive: true, force: true });
+  for (const path of files) {
+    const target = join(dir, "pristine", path);
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(join(repo, path), target);
+  }
+  writeFileSync(fileList(s), `${files.join("\n")}\n`);
+  writeFileSync(keyFile, key);
+  return files;
+}
+
+// Makes `run/` an exact copy of `pristine/`.
+export const restoreCommand = (s) => {
+  const dir = corpusDir(s);
+  return ["rsync", "--archive", "--delete", `${dir}/pristine/`, `${dir}/run/`];
+};
+export function restore(s) {
+  const [command, ...args] = restoreCommand(s);
+  execFileSync(command, args);
+}
+
+// Formats each file in place with each tool, as `bench.mjs` formats the whole
+// corpus, and excludes the files a tool exits with an error on. A `stdin`
+// scenario's file is checked the same way.
+async function refreshExcludes(s, repo) {
+  const files = prepareCorpus(s, repo, new Set());
+  restore(s);
+  const cwd = join(corpusDir(s), "run");
+  const failures = new Map();
+  const queue = [...files];
+  // A tool that cannot start fails the refresh rather than excluding every file.
+  const exitCode = ([command, ...args]) =>
+    new Promise((resolve, reject) => {
+      spawn(command, args, { cwd, stdio: "ignore" }).on("error", reject).on("close", resolve);
+    });
+  const work = async () => {
+    for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
+      const original = readFileSync(join(cwd, path));
+      for (const [id, tool] of Object.entries(TOOLS)) {
+        writeFileSync(join(cwd, path), original);
+        if ((await exitCode(tool.write(s, path))) !== 0) {
+          failures.set(path, [...(failures.get(path) ?? []), id]);
+        }
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: availableParallelism() }, work));
+  const lines = [...failures].map(([path, tools]) => `${path}  # ${tools.join(", ")}\n`).sort();
+  mkdirSync(dirname(excludesFile(s)), { recursive: true });
+  writeFileSync(excludesFile(s), lines.join(""));
+  console.log(`${s.name}: excluded ${lines.length} of ${files.length} files`);
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const refresh = args.includes("--refresh-excludes");
+  const names = args.filter((arg) => !arg.startsWith("--"));
+  const unknown = names.filter((name) => !SCENARIOS.some((s) => s.name === name));
+  if (unknown.length) throw new Error(`Unknown scenario: ${unknown.join(", ")}`);
+
+  writeConfigs();
+  await downloadGoogleJavaFormat();
+  for (const s of SCENARIOS.filter((s) => !names.length || names.includes(s.name))) {
+    const repo = checkout(s);
+    if (refresh) await refreshExcludes(s, repo);
+    prepareCorpus(s, repo);
+  }
+}
+
+if (import.meta.main) {
+  main().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}

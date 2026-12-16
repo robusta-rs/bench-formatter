@@ -4,53 +4,54 @@ Guidance for AI coding agents working in this repository.
 
 ## Project Overview
 
-Benchmarking suite that compares execution time and memory usage of Java formatters: google-java-format and Robusta. Uses the external tool hyperfine 2.0 or later, which reports execution time and peak memory.
+Times Robusta and google-java-format formatting Java files from real repositories, and records their peak memory,
+with hyperfine 2.
 
 ## Commands
 
 ```bash
-# Set up and run all benchmarks
-node bench-all.mjs
-
-# Explicit setup (downloads google-java-format and the test data)
-./init.sh
-# Run individual scenarios
-node bench-large-single-file/bench.mjs   # javac JavacParser.java (~225KB single file)
-node bench-repository/bench.mjs          # Guava repository (3,277 Java files)
+node setup.mjs && node bench.mjs    # every scenario
+node bench.mjs library              # only the scenarios named, once set up
+node report.mjs --write             # the results into README.md
+node setup.mjs --refresh-excludes   # after changing a scenario's sha
 ```
 
 ## Architecture
 
 The scripts are dependency-free ESM (`.mjs`), with no tests and no linter.
 
-### Benchmark Scenarios
+- `config.mjs`: the scenarios (repository, pinned sha, files), each tool's command lines,
+  the google-java-format release and its sha256, Robusta's configuration, the run budget, and the paths under `$BENCH_WORK_DIR`
+- `setup.mjs`: writes Robusta's configuration, downloads google-java-format and checks its sha256,
+  fetches each scenario's commit, and copies its files to `corpus/<scenario>/pristine/` with a list of them in `files.txt`
+- `bench.mjs`: times each tool on each scenario, copying `pristine/` to `run/` before every run,
+  and writes `results.json`
+- `report.mjs`: renders one or more `results.json` files as Markdown,
+  and with `--write` puts it in README.md between the `BENCHMARK_RESULTS` markers
+- `excludes/<scenario>.txt`: the files a tool fails to format, written by `--refresh-excludes`
 
-Each scenario lives in its own directory with the same structure:
+Everything generated goes to `$BENCH_WORK_DIR`, by default `bench-formatter` in the system's temporary directory.
+It is outside any git repository, so no ignore file hides a corpus file from a tool.
 
-```
-bench-*/
-├── bench.mjs       # Scenario-specific benchmark script
-├── robusta.yaml    # Robusta config
-└── data/           # Test data (gitignored, fetched by init.sh)
-```
+### Keeping the comparison fair
 
-A scenario's `bench.mjs` moves into its directory with `setupCwd()` from `shared/utils.mjs` and times the formatters there with hyperfine.
+- A corpus holds only Java files, so no configuration comes with them from their repository
+- Robusta reads its configuration, `bench.robusta.json` in `$BENCH_WORK_DIR`, only through `--config`;
+  with that flag, a `robusta.yaml` among the files would not apply
+- Robusta's configuration turns on Javadoc formatting, which google-java-format always does
+- google-java-format takes files, not directories, so it reads `files.txt` as an `@` argument file;
+  Robusta formats `.` and selects the same files
+- `--refresh-excludes` formats each file in place with each tool, as the benchmark does, a `stdin` scenario's file included
 
-### shared/utils.mjs
+### Adding a scenario
 
-- `createFormatters(projectRoot, configDir)`: command builders for each formatter. `projectRoot` holds `tools/`, `configDir` holds `robusta.yaml`.
-- `printVersions(projectRoot)`: prints the version of each formatter being run.
-- `runHyperfine(args)`: runs hyperfine and returns a Promise.
-
-### Adding a New Scenario
-
-1. Create a `bench-<name>/` directory with `bench.mjs` and `robusta.yaml`
-2. Build the commands with `createFormatters()` and time them with `runHyperfine()`
-3. List the directory in `scenarios` in `bench-all.mjs`
-4. Fetch its test data in `init.sh`
+1. Add it to `SCENARIOS` in `config.mjs`, with the fields described above it
+2. Run `node setup.mjs --refresh-excludes <name>`, and commit `excludes/<name>.txt`
 
 ## External Tool Requirements
 
-- **robusta**: a release build on `PATH`
-- **java**: JDK 21 or later on `PATH`, for google-java-format
-- **hyperfine**: 2.0 or later, from https://github.com/sharkdp/hyperfine
+- Node.js 22.18 or later: before it, `import.meta.main` is missing, and `setup.mjs` and `report.mjs` do nothing
+- hyperfine 2: `brew install hyperfine`, or a release from https://github.com/sharkdp/hyperfine
+- `rsync`
+- `java`: JDK 21 or later on `PATH`, for google-java-format
+- `robusta`: a release build on `PATH`
