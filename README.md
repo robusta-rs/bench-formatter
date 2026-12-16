@@ -21,12 +21,13 @@ and how much memory they use doing it.
 - The tools never run side by side, and the order they take turns in changes with each round
 - Between runs, `sync` and then an idle wait as long as the last run (20 s at most)
   let disk writes settle and the processor cool down
+- On CI, every scenario has a runner of its own, so compare the tools within a scenario, not one scenario with another
 
 **Tools**
 
 - google-java-format runs from its release jar on the `java` found on `PATH`,
   so its times include starting the JVM, as on the command line
-- Robusta runs as the `robusta` executable on `PATH`
+- Robusta runs as its release executable for the machine
 - Both format Javadoc and sort imports; google-java-format also removes unused imports and applies its other default cleanups
 - Robusta reads only the configuration passed with `--config`, so no `robusta.yaml` near the files applies;
   google-java-format has no configuration
@@ -47,14 +48,13 @@ No published run yet. [Run](#run) the benchmark to produce one.
 
 ## Run
 
-Requires Node.js 22.18 or later, [hyperfine](https://github.com/sharkdp/hyperfine) 2, `rsync`, a JDK 21 or later,
-and a release build of `robusta` on `PATH` (`cargo build --release --bin robusta`).
+Requires Node.js 22.18 or later, [hyperfine](https://github.com/sharkdp/hyperfine) 2, `rsync`, and a JDK 21 or later.
 
 ```bash
-node setup.mjs && node bench.mjs    # prepares, then times every scenario and prints the results
-node report.mjs --write             # puts the latest results above
+pnpm run bench                      # setup.mjs, then bench.mjs: times every scenario
+pnpm run update-readme              # the same, then report.mjs --write: puts the results above
 
-node setup.mjs [scenario...]        # google-java-format, repositories and corpora, into $BENCH_WORK_DIR
+node setup.mjs [scenario...]        # both tools, repositories and corpora, into $BENCH_WORK_DIR
 node bench.mjs [scenario...]        # the scenarios named, or all of them
 node report.mjs [results.json...]   # one report from several runs, such as one per scenario
 node setup.mjs --refresh-excludes   # after changing a scenario's commit

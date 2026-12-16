@@ -1,0 +1,16 @@
+{
+  "name": "bench-formatter",
+  "version": "1.0.0",
+  "description": "Benchmark of Java formatters on real repositories",
+  "type": "module",
+  "scripts": {
+    "setup": "node setup.mjs",
+    "bench": "node setup.mjs && node bench.mjs",
+    "update-readme": "node setup.mjs && node bench.mjs && node report.mjs --write",
+    "prepare": "vp config"
+  },
+  "devDependencies": {
+    "vite-plus": "catalog:"
+  },
+  "packageManager": "pnpm@11.29.1"
+}

@@ -22,6 +22,7 @@ import {
   CONFIGS,
   GOOGLE_JAVA_FORMAT,
   MAX_FILE_BYTES,
+  ROBUSTA,
   ROOT,
   SCENARIOS,
   TOOLS,
@@ -41,17 +42,23 @@ function writeConfigs() {
   }
 }
 
-async function downloadGoogleJavaFormat() {
-  const { jar, url, sha256 } = GOOGLE_JAVA_FORMAT;
-  if (existsSync(jar)) return;
+// Saves the file at `url` to `path`, once its sha256 is the one pinned.
+async function download({ url, sha256 }, path, mode = 0o644) {
+  if (existsSync(path)) return;
   console.log(`Downloading ${url}`);
   const response = await fetch(url);
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
   const bytes = Buffer.from(await response.arrayBuffer());
   const actual = createHash("sha256").update(bytes).digest("hex");
   if (actual !== sha256) throw new Error(`${url}: expected sha256 ${sha256}, got ${actual}`);
-  mkdirSync(dirname(jar), { recursive: true });
-  writeFileSync(jar, bytes);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, bytes, { mode });
+}
+
+async function downloadTools() {
+  await download(GOOGLE_JAVA_FORMAT, GOOGLE_JAVA_FORMAT.jar);
+  if (!ROBUSTA.url) throw new Error(`No Robusta executable is pinned for ${ROBUSTA.platform}`);
+  await download(ROBUSTA, ROBUSTA.bin, 0o755);
 }
 
 // A shallow checkout of the scenario's commit. A scenario with `files` checks
@@ -171,7 +178,7 @@ async function main() {
   if (unknown.length) throw new Error(`Unknown scenario: ${unknown.join(", ")}`);
 
   writeConfigs();
-  await downloadGoogleJavaFormat();
+  await downloadTools();
   for (const s of SCENARIOS.filter((s) => !names.length || names.includes(s.name))) {
     const repo = checkout(s);
     if (refresh) await refreshExcludes(s, repo);
