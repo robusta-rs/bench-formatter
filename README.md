@@ -42,7 +42,24 @@ and how much memory they use doing it.
 
 <!-- BENCHMARK_RESULTS_START -->
 
-No published run yet. [Run](#run) the benchmark to produce one.
+- **Run**: 2026-12-21 11:14 UTC, 2 rounds
+- **Machine**: Neoverse-N2, 2 threads · Linux 7.0.0-1020-azure · Node.js v26.15.1
+- **Versions**: google-java-format 2.0.0 · Robusta 0.2.0 · Java 25.0.5.1
+- **Times**: the median wall time of all runs, then the standard deviation as a share of it. ⚠️: at least one run failed
+
+### Scenarios
+
+| Scenario   | Situation                                                                                                                                                                                                                                                | Java files |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------: |
+| large-file | Editor save: one large file (javac's JavacParser.java, 220 KB). Read from stdin and printed to stdout, the way an editor plugin calls a formatter<br>[openjdk/jdk@6c48f4e](https://github.com/openjdk/jdk/tree/6c48f4ed707bf0b15f9b6098de30db8aae6fa40f) |          1 |
+| library    | Library: Guava. Every Java file of a large, Javadoc-heavy codebase<br>[google/guava@309d377](https://github.com/google/guava/tree/309d377f8178f54af3e2cf893c3c4d2014e537c5)                                                                              |      3,277 |
+
+### Time and peak memory (RSS)
+
+| Scenario   |        google-java-format |             Robusta | Robusta speedup |
+| ---------- | ------------------------: | ------------------: | --------------: |
+| large-file |      1.63 s ±4%<br>197 MB | 11 ms ±15%<br>24 MB |          151.5x |
+| library    | 42.74 s ±0.3%<br>1,202 MB | 1.26 s ±3%<br>58 MB |           34.1x |
 
 <!-- BENCHMARK_RESULTS_END -->
 
