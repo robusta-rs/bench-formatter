@@ -19,6 +19,7 @@ import { join } from "node:path";
 import {
   COOLDOWN_CAP_SEC,
   GOOGLE_JAVA_FORMAT,
+  ROBUSTA,
   ROUND_BUDGET_SEC,
   ROUNDS,
   SCENARIOS,
@@ -157,12 +158,11 @@ function cpuName() {
 }
 
 function versions() {
-  const robusta = execFileSync("robusta", ["--version"], { encoding: "utf8" });
   // `java -version` prints to stderr.
   const java = spawnSync("java", ["-version"], { encoding: "utf8" }).stderr;
   return {
     "google-java-format": GOOGLE_JAVA_FORMAT.version,
-    robusta: robusta.replace(/^Version:\s*/, "").trim(),
+    robusta: ROBUSTA.version,
     java: /version "([^"]+)"/.exec(java)?.[1] ?? "unknown",
   };
 }

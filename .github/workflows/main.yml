@@ -1,0 +1,88 @@
+name: Main
+
+on:
+  # A manual run rewrites README.md even when config.mjs is unchanged
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "README.md"
+
+permissions: {}
+
+concurrency:
+  group: main
+  cancel-in-progress: false
+
+jobs:
+  bench:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  # config.mjs pins the tools and the scenarios, so a push that changes it changes the results.
+  # Read from the compare API, which lists every file a push changed.
+  config:
+    name: Config changed?
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.compare.outputs.changed }}
+    steps:
+      - id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.before }}
+          HEAD: ${{ github.sha }}
+        run: |
+          changed=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BASE...$HEAD" --jq '[.files[].filename] | index("config.mjs") != null')
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
+  readme:
+    name: Update README
+    needs: [bench, config]
+    # `config` is skipped on a manual run, which always updates
+    if: ${{ !cancelled() && needs.bench.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.config.outputs.changed == 'true') }}
+    runs-on: ubuntu-latest
+    steps:
+      # The App's token pushes the auto/update-readme branch and opens its pull request, which a maintainer merges.
+      # One opened with the workflow's own token would start no checks.
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app-token
+        with:
+          client-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          token: ${{ steps.app-token.outputs.token }}
+
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        with:
+          cache: true
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: results-*
+          path: results
+
+      # Formatted as the pre-commit hook would, since no hook runs on the bot's commit
+      - run: |
+          node report.mjs --write results/*/results.json
+          vp fmt README.md
+
+      - uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          branch: auto/update-readme
+          delete-branch: true
+          title: "chore: update benchmark results in README"
+          commit-message: "chore: update benchmark results in README"
+          body: The benchmark's latest results on `main`, after a change to `config.mjs` or a manual run.
+          add-paths: README.md

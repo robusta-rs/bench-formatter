@@ -10,19 +10,20 @@ with hyperfine 2.
 ## Commands
 
 ```bash
-node setup.mjs && node bench.mjs    # every scenario
+pnpm run bench                      # setup.mjs, then bench.mjs: every scenario
+pnpm run update-readme              # the same, then report.mjs --write: the results into README.md
+
 node bench.mjs library              # only the scenarios named, once set up
-node report.mjs --write             # the results into README.md
 node setup.mjs --refresh-excludes   # after changing a scenario's sha
 ```
 
 ## Architecture
 
-The scripts are dependency-free ESM (`.mjs`), with no tests and no linter.
+The scripts are ESM (`.mjs`) with no dependencies and no tests; `vp check` lints and formats them.
 
 - `config.mjs`: the scenarios (repository, pinned sha, files), each tool's command lines,
-  the google-java-format release and its sha256, Robusta's configuration, the run budget, and the paths under `$BENCH_WORK_DIR`
-- `setup.mjs`: writes Robusta's configuration, downloads google-java-format and checks its sha256,
+  the google-java-format and Robusta releases with their sha256s, Robusta's configuration, the run budget, and the paths under `$BENCH_WORK_DIR`
+- `setup.mjs`: writes Robusta's configuration, downloads both tools and checks their sha256s,
   fetches each scenario's commit, and copies its files to `corpus/<scenario>/pristine/` with a list of them in `files.txt`
 - `bench.mjs`: times each tool on each scenario, copying `pristine/` to `run/` before every run,
   and writes `results.json`
@@ -54,4 +55,10 @@ It is outside any git repository, so no ignore file hides a corpus file from a t
 - hyperfine 2: `brew install hyperfine`, or a release from https://github.com/sharkdp/hyperfine
 - `rsync`
 - `java`: JDK 21 or later on `PATH`, for google-java-format
-- `robusta`: a release build on `PATH`
+
+## CI
+
+- `ci.yml`: on pull requests, and on pushes to main through `main.yml`, runs one job per scenario in `SCENARIOS`,
+  then merges their results into the run's summary
+- `main.yml`: on pushes to main, calls `ci.yml`; when the push changes `config.mjs`, or on a manual run,
+  writes the results into README.md and opens a pull request that a maintainer merges

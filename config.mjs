@@ -57,6 +57,41 @@ export const GOOGLE_JAVA_FORMAT = {
   jar: join(WORK, "tools", `google-java-format-${GJF_VERSION}.jar`),
 };
 
+// Robusta's release executable for this machine, by Node.js's platform and
+// architecture: the release's target and the executable's sha256.
+const ROBUSTA_VERSION = "0.2.0";
+const ROBUSTA_TARGETS = {
+  "darwin-arm64": [
+    "aarch64-apple-darwin",
+    "61dcdb237d5a75b893624e2958e826f9914c4be0c42b47b16465cb62a927fe38",
+  ],
+  "darwin-x64": [
+    "x86_64-apple-darwin",
+    "ebdf62637c7561faad6cb8e204333922b443f5475f5ede34e599a6a44b1fab59",
+  ],
+  "linux-arm64": [
+    "aarch64-unknown-linux-musl",
+    "7e738d2c8efc1d0c90e7b5f51c4dff6a92c36e7f9dd47770c96585543f3c6f32",
+  ],
+  "linux-x64": [
+    "x86_64-unknown-linux-musl",
+    "bc5ee840c1e86c42473b0341e5c6cbafa28681ce44418481307a760c17290e7d",
+  ],
+};
+const PLATFORM = `${process.platform}-${process.arch}`;
+const [ROBUSTA_TARGET, ROBUSTA_SHA256] = ROBUSTA_TARGETS[PLATFORM] ?? [];
+export const ROBUSTA = {
+  version: ROBUSTA_VERSION,
+  platform: PLATFORM,
+  // Unset where no executable is pinned, which `setup.mjs` reports.
+  url:
+    ROBUSTA_TARGET &&
+    "https://github.com/robusta-rs/robusta/releases/download/" +
+      `v${ROBUSTA_VERSION}/robusta-${ROBUSTA_TARGET}`,
+  sha256: ROBUSTA_SHA256,
+  bin: join(WORK, "tools", `robusta-${ROBUSTA_VERSION}`, "robusta"),
+};
+
 // google-java-format has no configuration and always formats Javadoc, so
 // Robusta's configuration turns on its Javadoc formatting too.
 export const CONFIGS = {
@@ -72,7 +107,7 @@ export const corpusDir = (s) => join(WORK, "corpus", s.name);
 export const fileList = (s) => join(corpusDir(s), "files.txt");
 
 const gjf = ["java", "-jar", GOOGLE_JAVA_FORMAT.jar];
-const robustaFormat = ["robusta", "format", "--fix", `--config=${configFile("robusta")}`];
+const robustaFormat = [ROBUSTA.bin, "format", "--fix", `--config=${configFile("robusta")}`];
 
 // Per tool, its display name and the argv that:
 //
