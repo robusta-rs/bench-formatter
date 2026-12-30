@@ -20,9 +20,8 @@ import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
 import {
   CONFIGS,
-  GOOGLE_JAVA_FORMAT,
   MAX_FILE_BYTES,
-  ROBUSTA,
+  PLATFORM,
   ROOT,
   SCENARIOS,
   TOOLS,
@@ -43,7 +42,7 @@ function writeConfigs() {
 }
 
 // Saves the file at `url` to `path`, once its sha256 is the one pinned.
-async function download({ url, sha256 }, path, mode = 0o644) {
+async function download({ url, sha256, path, mode = 0o644 }) {
   if (existsSync(path)) return;
   console.log(`Downloading ${url}`);
   const response = await fetch(url);
@@ -56,9 +55,10 @@ async function download({ url, sha256 }, path, mode = 0o644) {
 }
 
 async function downloadTools() {
-  await download(GOOGLE_JAVA_FORMAT, GOOGLE_JAVA_FORMAT.jar);
-  if (!ROBUSTA.url) throw new Error(`No Robusta executable is pinned for ${ROBUSTA.platform}`);
-  await download(ROBUSTA, ROBUSTA.bin, 0o755);
+  for (const { name, downloads, forms } of Object.values(TOOLS)) {
+    if (!Object.keys(forms).length) throw new Error(`${name} has no executable for ${PLATFORM}`);
+    for (const file of downloads) await download(file);
+  }
 }
 
 // A shallow checkout of the scenario's commit. A scenario with `files` checks
@@ -138,8 +138,8 @@ export function restore(s) {
   execFileSync(command, args);
 }
 
-// Formats each file in place with each tool, as `bench.mjs` formats the whole
-// corpus, and excludes the files a tool exits with an error on. A `stdin`
+// Formats each file in place with each tool's process, as `bench.mjs` formats
+// the whole corpus, and excludes the files a tool exits with an error on. A `stdin`
 // scenario's file is checked the same way.
 async function refreshExcludes(s, repo) {
   const files = prepareCorpus(s, repo, new Set());
@@ -157,7 +157,8 @@ async function refreshExcludes(s, repo) {
       const original = readFileSync(join(cwd, path));
       for (const [id, tool] of Object.entries(TOOLS)) {
         writeFileSync(join(cwd, path), original);
-        if ((await exitCode(tool.write(s, path))) !== 0) {
+        const [command] = Object.values(tool.forms);
+        if ((await exitCode([...command, ...tool.write(s, path)])) !== 0) {
           failures.set(path, [...(failures.get(path) ?? []), id]);
         }
       }

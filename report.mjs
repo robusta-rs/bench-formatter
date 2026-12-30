@@ -5,7 +5,7 @@
 //   node report.mjs --write [results.json...]   # puts it in README.md
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ROOT, SCENARIOS, TOOLS, WORK } from "./config.mjs";
+import { FORMS, ROOT, SCENARIOS, TOOLS, WORK } from "./config.mjs";
 
 const START = "<!-- BENCHMARK_RESULTS_START -->";
 const END = "<!-- BENCHMARK_RESULTS_END -->";
@@ -33,10 +33,30 @@ function table(header, rows, textColumns = 1) {
   return [line(header), line(rule), ...rows.map(line)].join("\n");
 }
 
-// How many times faster Robusta finished than google-java-format.
-function speedup({ "google-java-format": gjf, robusta }) {
-  if (!gjf || !robusta) return "-";
-  return `${(gjf.wall.median / robusta.wall.median).toFixed(1)}x`;
+// The form a tool did best in. A cold JVM never counts, nor a form in which a
+// run failed.
+function bestForm(forms) {
+  const [best] = Object.keys(forms)
+    .filter((form) => form !== "jar" && !forms[form].failures)
+    .toSorted((a, b) => forms[a].wall.median - forms[b].wall.median);
+  return best;
+}
+
+// A row per form of each tool. How many times faster Robusta finished stands in
+// the row of the tool's best form.
+function timeRows({ name, results }) {
+  const robusta = results.robusta?.[bestForm(results.robusta)];
+  return Object.entries(results).flatMap(([id, forms]) => {
+    const best = robusta && id !== "robusta" ? bestForm(forms) : undefined;
+    return Object.entries(forms).map(([form, r]) => [
+      name,
+      TOOLS[id].name,
+      FORMS[form],
+      `${time(r.wall)}${r.failures ? " ⚠️" : ""}`,
+      r.rss === null ? "-" : memory(r.rss),
+      form === best ? `${(r.wall.median / robusta.wall.median).toFixed(1)}x` : "-",
+    ]);
+  });
 }
 
 const scenarioIndex = (name) => SCENARIOS.findIndex((s) => s.name === name);
@@ -87,17 +107,17 @@ export function render({ meta, scenarios }) {
   );
 
   out.push("", "### Time and peak memory (RSS)", "");
+  // No speedup is taken from a cold JVM, which stands in for a missing executable.
+  const jarOnly = ids.filter((id) => scenarios.some(({ results }) => results[id]?.jar));
+  if (jarOnly.length) {
+    const names = jarOnly.map((id) => TOOLS[id].name).join(", ");
+    out.push(`No native executable for this machine, so the jar runs instead: ${names}.`, "");
+  }
   out.push(
     table(
-      ["Scenario", ...ids.map((id) => TOOLS[id].name), "Robusta speedup"],
-      scenarios.map(({ name, results }) => {
-        const cells = ids.map((id) => {
-          const r = results[id];
-          if (!r) return "-";
-          return `${time(r.wall)}${r.failures ? " ⚠️" : ""}<br>${memory(r.rss)}`;
-        });
-        return [name, ...cells, speedup(results)];
-      }),
+      ["Scenario", "Tool", "Runs as", "Time", "Peak memory", "Robusta speedup"],
+      scenarios.flatMap(timeRows),
+      3,
     ),
   );
   return out.join("\n");

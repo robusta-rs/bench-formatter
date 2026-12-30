@@ -16,18 +16,24 @@ and how much memory they use doing it.
 
 - Before every run, hyperfine copies the repository's files back over what the last run wrote,
   so each run formats the same input; a scenario read from stdin is piped to the tool instead
-- The first run of each tool is a warm-up, timed to decide how many runs fit in a round's budget;
-  if the budget holds only one, the warm-up counts as the tool's first round
+- The first run of a tool's process is a warm-up, timed to decide how many runs, up to 10, fit in a round's budget;
+  if the budget holds only one, the warm-up counts as its first round
 - The tools never run side by side, and the order they take turns in changes with each round
 - Between runs, `sync` and then an idle wait as long as the last run (20 s at most)
   let disk writes settle and the processor cool down
+- A warm JVM starts anew in each round. Its first passes are left out: at least 10, and at least 10 seconds of formatting.
+  Then as many passes count as fit in the round's budget, again up to 10, each with the same restore before it and wait after it
 - On CI, every scenario has a runner of its own, so compare the tools within a scenario, not one scenario with another
 
 **Tools**
 
-- google-java-format runs from its release jar on the `java` found on `PATH`,
-  so its times include starting the JVM, as on the command line
-- Robusta runs as its release executable for the machine
+- Each tool runs as the native executable of its release, in a new process for each run, as on the command line
+- google-java-format also runs in a warm JVM, as in a Gradle daemon or an IDE:
+  its release jar's command line ([`ToolProvider`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/spi/ToolProvider.html))
+  is called again and again in one process of the `java` found on `PATH`, with the same arguments on the same files.
+  A pass reads and writes the files as a process does, but does not include starting the JVM or warming it up
+- Where a release has no native executable for the machine, its jar starts a new, cold JVM for each run instead
+- Robusta is timed only as a process, so its times always include starting it
 - Both format Javadoc and sort imports; google-java-format also removes unused imports and applies its other default cleanups
 - Robusta reads only the configuration passed with `--config`, so no `robusta.yaml` near the files applies;
   google-java-format has no configuration
@@ -35,8 +41,11 @@ and how much memory they use doing it.
 
 **Numbers**
 
-- [hyperfine](https://github.com/sharkdp/hyperfine) 2 measures wall time and peak resident memory (RSS)
+- [hyperfine](https://github.com/sharkdp/hyperfine) 2 measures each process's wall time and peak resident memory (RSS);
+  [`WarmJvm.java`](./WarmJvm.java) measures the wall time of each pass in a warm JVM, which has no peak memory of its own
 - A time is the median of every run over all rounds, with the runs' standard deviation
+- "Robusta speedup" compares Robusta with the other tool's best time, warm JVM included, and stands in that time's row.
+  It is never taken from a cold JVM, nor from a form in which a run failed
 
 ## Results
 
@@ -71,7 +80,7 @@ Requires Node.js 22.18 or later, [hyperfine](https://github.com/sharkdp/hyperfin
 pnpm run bench                      # setup.mjs, then bench.mjs: times every scenario
 pnpm run update-readme              # the same, then report.mjs --write: puts the results above
 
-node setup.mjs [scenario...]        # both tools, repositories and corpora, into $BENCH_WORK_DIR
+node setup.mjs [scenario...]        # the tools, repositories and corpora, into $BENCH_WORK_DIR
 node bench.mjs [scenario...]        # the scenarios named, or all of them
 node report.mjs [results.json...]   # one report from several runs, such as one per scenario
 node setup.mjs --refresh-excludes   # after changing a scenario's commit

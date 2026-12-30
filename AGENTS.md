@@ -5,7 +5,7 @@ Guidance for AI coding agents working in this repository.
 ## Project Overview
 
 Times Robusta and google-java-format formatting Java files from real repositories, and records their peak memory,
-with hyperfine 2.
+with hyperfine 2, and google-java-format in a warm JVM too.
 
 ## Commands
 
@@ -21,12 +21,13 @@ node setup.mjs --refresh-excludes   # after changing a scenario's sha
 
 The scripts are ESM (`.mjs`) with no dependencies and no tests; `vp check` lints and formats them.
 
-- `config.mjs`: the scenarios (repository, pinned sha, files), each tool's command lines,
-  the google-java-format and Robusta releases with their sha256s, Robusta's configuration, the run budget, and the paths under `$BENCH_WORK_DIR`
-- `setup.mjs`: writes Robusta's configuration, downloads both tools and checks their sha256s,
+- `config.mjs`: the scenarios (repository, pinned sha, files), each tool's release with its sha256s, the forms it runs in
+  and its arguments, Robusta's configuration, the run budget, and the paths under `$BENCH_WORK_DIR`
+- `setup.mjs`: writes Robusta's configuration, downloads the tools and checks their sha256s,
   fetches each scenario's commit, and copies its files to `corpus/<scenario>/pristine/` with a list of them in `files.txt`
-- `bench.mjs`: times each tool on each scenario, copying `pristine/` to `run/` before every run,
+- `bench.mjs`: times each form of each tool on each scenario, copying `pristine/` to `run/` before every run,
   and writes `results.json`
+- `WarmJvm.java`: runs a tool's `ToolProvider` pass after pass in one JVM, and prints each pass's time for `bench.mjs`
 - `report.mjs`: renders one or more `results.json` files as Markdown,
   and with `--write` puts it in README.md between the `BENCHMARK_RESULTS` markers
 - `excludes/<scenario>.txt`: the files a tool fails to format, written by `--refresh-excludes`
@@ -36,13 +37,20 @@ It is outside any git repository, so no ignore file hides a corpus file from a t
 
 ### Keeping the comparison fair
 
+- A tool runs in its fastest published form: the native executable of its release, or its jar where there is none for the machine
+- A tool that runs on the JVM is also timed in a warm one: its own command-line entry point, with the same arguments,
+  so that it reads and writes the files and starts its threads in the timed part
+- A warm JVM's passes count only after `WARM_UP_PASSES` and `WARM_UP_SEC`;
+  each JVM's warm-up passes stay in `measurements/` under `$BENCH_WORK_DIR`, to check that it has settled
+- A speedup compares Robusta's whole process with the other tool's best time, warm JVM included,
+  never with a cold JVM or a form in which a run failed
 - A corpus holds only Java files, so no configuration comes with them from their repository
 - Robusta reads its configuration, `bench.robusta.json` in `$BENCH_WORK_DIR`, only through `--config`;
   with that flag, a `robusta.yaml` among the files would not apply
 - Robusta's configuration turns on Javadoc formatting, which google-java-format always does
 - google-java-format takes files, not directories, so it reads `files.txt` as an `@` argument file;
   Robusta formats `.` and selects the same files
-- `--refresh-excludes` formats each file in place with each tool, as the benchmark does, a `stdin` scenario's file included
+- `--refresh-excludes` formats each file in place with each tool's process, as the benchmark does, a `stdin` scenario's file included
 
 ### Adding a scenario
 
