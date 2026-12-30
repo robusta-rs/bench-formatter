@@ -24,6 +24,38 @@ env:
   ROUND_BUDGET_SEC: ${{ github.event_name == 'pull_request' && 10 || 30 }}
 
 jobs:
+  # The pre-commit hook runs this too, but not every commit goes through the hook
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        with:
+          cache: true
+
+      - run: vp check
+
+  # The benchmark downloads only its own platform's files, so this checks those of every platform
+  checksums:
+    name: Checksums
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        with:
+          cache: true
+
+      - run: node setup.mjs --refresh-checksums
+
+      - run: git diff --exit-code
+
   scenarios:
     name: Scenarios
     runs-on: ubuntu-latest

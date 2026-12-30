@@ -1,4 +1,35 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>Boshen/renovate"]
+  "extends": ["github>Boshen/renovate"],
+  "description": [
+    "Raises the tools' versions in config.mjs. refresh-checksums.yml adds their checksums, as the author ignored here, so that Renovate still merges the pull request."
+  ],
+  "gitIgnoredAuthors": ["41898282+github-actions[bot]@users.noreply.github.com"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^config\\.mjs$/"],
+      "matchStrings": [
+        "// renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n(?:export )?const \\w+_VERSION = \"(?<currentValue>[^\"]+)\""
+      ],
+      "extractVersionTemplate": "^(?:robusta_)?v?(?<version>\\d.*)$"
+    }
+  ],
+  "packageRules": [
+    {
+      "matchManagers": ["custom.regex"],
+      "updatePinnedDependencies": true
+    },
+    {
+      "description": "The results follow each release of Robusta at once",
+      "matchDepNames": ["robusta-rs/robusta"],
+      "schedule": ["at any time"]
+    },
+    {
+      "description": "palantir-java-format's library does not run on JDK 27",
+      "matchDatasources": ["java-version"],
+      "matchDepNames": ["java-jdk"],
+      "enabled": false
+    }
+  ]
 }
