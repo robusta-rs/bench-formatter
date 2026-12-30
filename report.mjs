@@ -33,29 +33,39 @@ function table(header, rows, textColumns = 1) {
   return [line(header), line(rule), ...rows.map(line)].join("\n");
 }
 
-// The form a tool did best in. A cold JVM never counts, nor a form in which a
-// run failed.
+// The form a tool did best in. A cold JVM never counts, nor a form that failed.
 function bestForm(forms) {
   const [best] = Object.keys(forms)
-    .filter((form) => form !== "jar" && !forms[form].failures)
+    .filter((form) => form !== "jar" && !forms[form].error)
     .toSorted((a, b) => forms[a].wall.median - forms[b].wall.median);
   return best;
 }
 
 // A row per form of each tool. How many times faster Robusta finished stands in
 // the row of the tool's best form.
-function timeRows({ name, results }) {
+function timeRows({ results }) {
   const robusta = results.robusta?.[bestForm(results.robusta)];
   return Object.entries(results).flatMap(([id, forms]) => {
     const best = robusta && id !== "robusta" ? bestForm(forms) : undefined;
     return Object.entries(forms).map(([form, r]) => [
-      name,
       TOOLS[id].name,
       FORMS[form],
-      `${time(r.wall)}${r.failures ? " ⚠️" : ""}`,
-      r.rss === null ? "-" : memory(r.rss),
+      r.error ? "failed" : time(r.wall),
+      r.rss ? memory(r.rss) : "-",
       form === best ? `${(r.wall.median / robusta.wall.median).toFixed(1)}x` : "-",
     ]);
+  });
+}
+
+// Why a tool failed, once for the forms that failed alike.
+function failureNotes({ results }) {
+  return Object.entries(results).flatMap(([id, forms]) => {
+    const failed = Object.keys(forms).filter((form) => forms[form].error);
+    const errors = [...new Set(failed.map((form) => forms[form].error))];
+    return errors.map((error) => {
+      const runs = failed.filter((form) => forms[form].error === error).map((form) => FORMS[form]);
+      return `- ${TOOLS[id].name} (${runs.join("; ")}) failed: \`${error}\``;
+    });
   });
 }
 
@@ -90,7 +100,7 @@ export function render({ meta, scenarios }) {
     `- **Run**: ${meta.date}, ${meta.rounds === 1 ? "1 round" : `${meta.rounds} rounds`}`,
     `- **Machine**: ${[meta.cpu, meta.os, `Node.js ${meta.node}`].join(" · ")}`,
     `- **Versions**: ${ids.map((id) => `${TOOLS[id].name} ${versions[id]}`).join(" · ")} · Java ${versions.java}`,
-    "- **Times**: the median wall time of all runs, then the standard deviation as a share of it. ⚠️: at least one run failed",
+    "- **Times**: the median wall time of all runs, then the standard deviation as a share of it.",
     "",
     "### Scenarios",
     "",
@@ -106,20 +116,17 @@ export function render({ meta, scenarios }) {
     ),
   );
 
-  out.push("", "### Time and peak memory (RSS)", "");
-  // No speedup is taken from a cold JVM, which stands in for a missing executable.
-  const jarOnly = ids.filter((id) => scenarios.some(({ results }) => results[id]?.jar));
-  if (jarOnly.length) {
-    const names = jarOnly.map((id) => TOOLS[id].name).join(", ");
-    out.push(`No native executable for this machine, so the jar runs instead: ${names}.`, "");
+  out.push("", "### Time and peak memory (RSS)");
+  for (const s of scenarios) {
+    out.push(
+      "",
+      `#### ${s.name}`,
+      "",
+      table(["Tool", "Runs as", "Time", "Peak memory", "Robusta speedup"], timeRows(s), 2),
+    );
+    const notes = failureNotes(s);
+    if (notes.length) out.push("", ...notes);
   }
-  out.push(
-    table(
-      ["Scenario", "Tool", "Runs as", "Time", "Peak memory", "Robusta speedup"],
-      scenarios.flatMap(timeRows),
-      3,
-    ),
-  );
   return out.join("\n");
 }
 
