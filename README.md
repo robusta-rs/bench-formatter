@@ -109,6 +109,7 @@ node setup.mjs [scenario...]        # the tools, repositories and corpora, into 
 node bench.mjs [scenario...]        # the scenarios named, or all of them
 node report.mjs [results.json...]   # one report from several runs, such as one per scenario
 node setup.mjs --refresh-excludes   # after changing a scenario's commit
+node setup.mjs --refresh-checksums  # after changing a tool's version
 ```
 
 `$BENCH_WORK_DIR` is `bench-formatter` in the system's temporary directory unless set.

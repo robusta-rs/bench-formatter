@@ -1,0 +1,52 @@
+name: Refresh checksums
+
+# Renovate raises a tool's version in config.mjs, and this adds the checksums of its new release files
+on:
+  push:
+    branches:
+      - renovate/**
+    paths:
+      - config.mjs
+      # A rebase by Renovate drops the checksums, and may leave config.mjs as it was before
+      - checksums.json
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    name: Refresh
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        with:
+          cache: true
+
+      - run: node setup.mjs --refresh-checksums
+
+      # A push with the workflow's own token would start no checks
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app-token
+        with:
+          client-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      # The author is the one that .github/renovate.json ignores
+      - run: |
+          git diff --quiet && exit
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --all --message "chore: refresh checksums"
+          git push "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" "HEAD:$GITHUB_REF"
+        env:
+          TOKEN: ${{ steps.app-token.outputs.token }}

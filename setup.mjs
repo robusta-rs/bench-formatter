@@ -2,10 +2,14 @@
 //
 //   node setup.mjs [scenario...]
 //   node setup.mjs --refresh-excludes [scenario...]
+//   node setup.mjs --refresh-checksums
 //
 // `--refresh-excludes` rewrites `excludes/<scenario>.txt` with the files a
 // compared tool cannot format. Run it after changing a scenario's `sha`. A
 // scenario that names its `files` excludes none.
+//
+// `--refresh-checksums` checks the release files of every platform against
+// `checksums.json`, and adds those of a version that is new in `config.mjs`.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -22,8 +26,13 @@ import {
 import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  CHECKSUMS,
+  CHECKSUMS_FILE,
   CONFIGS,
   MAX_FILE_BYTES,
+  PJF,
+  PJF_LIBRARIES,
+  PJF_VERSION,
   PLATFORM,
   ROOT,
   SCENARIOS,
@@ -32,6 +41,7 @@ import {
   configFile,
   corpusDir,
   fileList,
+  mavenCentral,
 } from "./config.mjs";
 
 const git = (cwd, ...args) =>
@@ -44,15 +54,27 @@ function writeConfigs() {
   }
 }
 
-// Saves the file at `url` to `path`, once its sha256 is the one pinned.
-async function download({ url, sha256, path, mode = 0o644 }) {
-  if (existsSync(path)) return;
-  console.log(`Downloading ${url}`);
+async function fetchFile(url) {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
-  const bytes = Buffer.from(await response.arrayBuffer());
+  return Buffer.from(await response.arrayBuffer());
+}
+
+// The sha256 of the file at `url`, which has to be the one pinned, if any is.
+function checksum(url, bytes) {
   const actual = createHash("sha256").update(bytes).digest("hex");
-  if (actual !== sha256) throw new Error(`${url}: expected sha256 ${sha256}, got ${actual}`);
+  const pinned = CHECKSUMS[url] ?? actual;
+  if (actual !== pinned) throw new Error(`${url}: expected sha256 ${pinned}, got ${actual}`);
+  return actual;
+}
+
+// Saves the file at `url` to `path`, once its sha256 is the one pinned.
+async function download({ url, path, mode = 0o644 }) {
+  if (existsSync(path)) return;
+  if (!CHECKSUMS[url]) throw new Error(`${url} is not in checksums.json: run --refresh-checksums`);
+  console.log(`Downloading ${url}`);
+  const bytes = await fetchFile(url);
+  checksum(url, bytes);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, bytes, { mode });
 }
@@ -60,9 +82,41 @@ async function download({ url, sha256, path, mode = 0o644 }) {
 async function downloadTools() {
   for (const { name, downloads, forms } of Object.values(TOOLS)) {
     if (!Object.keys(forms).length) throw new Error(`${name} has no executable for ${PLATFORM}`);
-    // One is undefined where a tool has no native executable for this machine.
-    for (const file of downloads.filter(Boolean)) await download(file);
+    for (const file of downloads) {
+      if ((file.platform ?? PLATFORM) === PLATFORM) await download(file);
+    }
   }
+}
+
+// Sets the versions in `PJF_LIBRARIES` to those in palantir-java-format's pom,
+// and returns the URLs of the jars that this replaces, each with its new one.
+async function refreshLibraries() {
+  const pom = (await fetchFile(mavenCentral(PJF, PJF_VERSION, ".pom"))).toString();
+  const configPath = join(ROOT, "config.mjs");
+  let config = readFileSync(configPath, "utf8");
+  const replaced = new Map();
+  for (const [id, version] of Object.entries(PJF_LIBRARIES)) {
+    const [group, artifact] = id.split(":");
+    const declared = pom.match(
+      `<groupId>${group}</groupId>\\s*<artifactId>${artifact}</artifactId>\\s*<version>(.+?)</version>`,
+    )?.[1];
+    if (!declared) throw new Error(`palantir-java-format ${PJF_VERSION} declares no ${id}`);
+    config = config.replace(`"${id}": "${version}"`, `"${id}": "${declared}"`);
+    replaced.set(mavenCentral(id, version), mavenCentral(id, declared));
+  }
+  writeFileSync(configPath, config);
+  return replaced;
+}
+
+async function refreshChecksums() {
+  const replaced = await refreshLibraries();
+  const urls = Object.values(TOOLS)
+    .flatMap(({ downloads }) => downloads)
+    .map(({ url }) => replaced.get(url) ?? url);
+  const entries = await Promise.all(
+    urls.map(async (url) => [url, checksum(url, await fetchFile(url))]),
+  );
+  writeFileSync(CHECKSUMS_FILE, `${JSON.stringify(Object.fromEntries(entries), null, 2)}\n`);
 }
 
 // A shallow checkout of the scenario's commit. A scenario with `files` checks
@@ -177,6 +231,7 @@ async function refreshExcludes(s, repo) {
 
 async function main() {
   const args = process.argv.slice(2);
+  if (args.includes("--refresh-checksums")) return refreshChecksums();
   const refresh = args.includes("--refresh-excludes");
   const names = args.filter((arg) => !arg.startsWith("--"));
   const unknown = names.filter((name) => !SCENARIOS.some((s) => s.name === name));

@@ -16,13 +16,14 @@ pnpm run update-readme              # the same, then report.mjs --write: the res
 
 node bench.mjs library              # only the scenarios named, once set up
 node setup.mjs --refresh-excludes   # after changing a scenario's sha
+node setup.mjs --refresh-checksums  # after changing a tool's version
 ```
 
 ## Architecture
 
 The scripts are ESM (`.mjs`) with no dependencies and no tests; `vp check` lints and formats them.
 
-- `config.mjs`: the scenarios (repository, pinned sha, files), each tool's release with its sha256s, the forms it runs in
+- `config.mjs`: the scenarios (repository, pinned sha, files), each tool's version and release files, the forms it runs in
   and its arguments, Robusta's configuration, the run budget, and the paths under `$BENCH_WORK_DIR`
 - `setup.mjs`: writes Robusta's configuration, downloads the tools and checks their sha256s,
   fetches each scenario's commit, and copies its files to `corpus/<scenario>/pristine/` with a list of them in `files.txt`
@@ -32,6 +33,8 @@ The scripts are ESM (`.mjs`) with no dependencies and no tests; `vp check` lints
 - `report.mjs`: renders one or more `results.json` files as Markdown,
   and with `--write` puts it in README.md between the `BENCHMARK_RESULTS` markers
 - `excludes/<scenario>.txt`: the files a tool fails to format by themselves, written by `--refresh-excludes`
+- `checksums.json`: the sha256 of every tool's release files for every platform, written by `--refresh-checksums`.
+  The command fails if a file pinned there has changed
 
 Everything generated goes to `$BENCH_WORK_DIR`, by default `bench-formatter` in the system's temporary directory.
 It is outside any git repository, so no ignore file hides a corpus file from a tool.
@@ -74,7 +77,9 @@ It is outside any git repository, so no ignore file hides a corpus file from a t
 
 ## CI
 
-- `ci.yml`: on pull requests, and on pushes to main through `main.yml`, runs one job per scenario in `SCENARIOS`,
-  then merges their results into the run's summary
+- `ci.yml`: on pull requests, and on pushes to main through `main.yml`, runs `vp check`, checks `checksums.json`,
+  and runs one job per scenario in `SCENARIOS`, then merges their results into the run's summary
+- `refresh-checksums.yml`: when Renovate raises a tool's version, commits its checksums to Renovate's branch.
+  Renovate finds the versions by the `renovate:` comments in `config.mjs`, but cannot look up checksums on Maven Central
 - `main.yml`: on pushes to main, calls `ci.yml`; when the push changes `config.mjs`, or on a manual run,
   writes the results into README.md and opens a pull request that a maintainer merges
