@@ -58,10 +58,10 @@ export const ROUND_BUDGET_SEC = Number(process.env.ROUND_BUDGET_SEC ?? 30);
 export const COOLDOWN_CAP_SEC = 20;
 
 // A warm JVM's first passes are left out until it has made `WARM_UP_PASSES`
-// and spent `WARM_UP_SEC` in them. A large corpus settles by passes, and a
-// single file by time.
+// and spent `WARM_UP_SEC` in them. On CI, google-java-format still gets
+// faster after 40 s on one module, and 10 passes over Guava take over 90 s.
 export const WARM_UP_PASSES = 10;
-export const WARM_UP_SEC = 20;
+export const WARM_UP_SEC = 90;
 
 // The executables are pinned by Node.js's platform and architecture.
 export const PLATFORM = `${process.platform}-${process.arch}`;
