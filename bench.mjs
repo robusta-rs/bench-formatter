@@ -3,34 +3,38 @@
 //
 //   node bench.mjs [scenario...]
 //
-// For each scenario and tool:
+// For each scenario and each form of a tool:
 //
 // - A warm-up run fills caches, and its time sets how many runs fit in a
 //   round. When only one fits, the warm-up run counts as the first round.
-// - Every round starts a new hyperfine for each tool, and the tools take turns
+// - Every round starts a new hyperfine for each form, and the forms take turns
 //   going first.
 // - hyperfine restores the corpus before each run and, after it, flushes
 //   writes and pauses as long as the run took (up to `COOLDOWN_CAP_SEC`), so
 //   one run's writes and heat do not slow the next.
-import { execFileSync, spawnSync } from "node:child_process";
+// - A warm JVM has `warmJvm` in hyperfine's place. Every round starts a new
+//   JVM and warms it up first (`WARM_UP_PASSES`, `WARM_UP_SEC`).
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { availableParallelism, cpus, release, type } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import {
   COOLDOWN_CAP_SEC,
-  GOOGLE_JAVA_FORMAT,
-  ROBUSTA,
   ROUND_BUDGET_SEC,
   ROUNDS,
   SCENARIOS,
   TOOLS,
+  WARM_UP_PASSES,
+  WARM_UP_SEC,
   WORK,
   corpusDir,
 } from "./config.mjs";
 import { merge, render } from "./report.mjs";
 import { restore, restoreCommand } from "./setup.mjs";
 
-const HYPERFINE_DIR = join(WORK, "hyperfine");
+const MEASUREMENTS_DIR = join(WORK, "measurements");
 
 // hyperfine splits a command into arguments as a POSIX shell would.
 const shellWord = (arg) =>
@@ -42,6 +46,10 @@ const pauseAfter = (seconds) => [
   "-c",
   `sync; sleep ${Math.min(seconds, COOLDOWN_CAP_SEC).toFixed(2)}`,
 ];
+const execute = ([command, ...args]) => execFileSync(command, args);
+
+// How many runs of `seconds` fit in a round, between 1 and 10.
+const runsPerRound = (seconds) => Math.min(10, Math.max(1, Math.floor(ROUND_BUDGET_SEC / seconds)));
 
 // Runs `argv` `runs` times under hyperfine, which writes the measurements to `json`.
 function hyperfine(label, { argv, runs, pause }, json, { cwd, prepare, input }) {
@@ -69,6 +77,43 @@ function hyperfine(label, { argv, runs, pause }, json, { cwd, prepare, input }) 
   if (result.status !== 0) throw new Error(`hyperfine exited with ${result.status}`);
 }
 
+// Runs `argv`, a `warm` form, in one JVM: first the warm-up passes, then as many
+// as fit in a round, which it writes to `json` as hyperfine writes its runs.
+// Only formatting is timed, not the restores and pauses.
+async function warmJvm(label, { argv: [command, ...args] }, json, { cwd, prepare, input }) {
+  const started = performance.now();
+  process.stdout.write(label);
+  const jvm = spawn(command, args, { cwd, stdio: ["pipe", "pipe", "inherit"] });
+  const lines = createInterface({ input: jvm.stdout })[Symbol.asyncIterator]();
+  const pass = async () => {
+    if (prepare) execute(prepare);
+    jvm.stdin.write(`${input ?? "/dev/null"}\n`);
+    const { value, done } = await lines.next();
+    if (done) throw new Error("The JVM exited during a pass");
+    const [exitCode, nanoseconds] = value.split(" ").map(Number);
+    return { time_wall_clock: { value: nanoseconds / 1e9 }, exit_code: exitCode };
+  };
+  const seconds = (measurement) => measurement.time_wall_clock.value;
+
+  const warmUp = [];
+  let spent = 0;
+  while (warmUp.length < WARM_UP_PASSES || spent < WARM_UP_SEC) {
+    warmUp.push(await pass());
+    spent += seconds(warmUp.at(-1));
+  }
+  execute(pauseAfter(seconds(warmUp.at(-1))));
+  const measurements = [];
+  for (let left = runsPerRound(seconds(warmUp.at(-1))); left > 0; left--) {
+    measurements.push(await pass());
+    execute(pauseAfter(seconds(measurements.at(-1))));
+  }
+  jvm.stdin.end();
+  await once(jvm, "close");
+  writeFileSync(json, JSON.stringify({ warmUp, results: [{ measurements }] }));
+  const counts = `${measurements.length} runs after ${warmUp.length} to warm up`;
+  console.log(`, ${counts}, in ${((performance.now() - started) / 1000).toFixed(1)} s`);
+}
+
 const measurementsOf = (json) => JSON.parse(readFileSync(json, "utf8")).results[0].measurements;
 
 function median(values) {
@@ -92,43 +137,50 @@ function summarize(jsons) {
     runs: measurements.length,
     failures: measurements.filter((m) => m.exit_code !== 0).length,
     wall: { median: median(wall), stddev: deviation(wall) },
-    rss: median(measurements.map((m) => m.memory_peak_resident.value)),
+    // A warm JVM's passes share one process, so they have no peak of their own.
+    rss: measurements[0].memory_peak_resident
+      ? median(measurements.map((m) => m.memory_peak_resident.value))
+      : null,
   };
 }
 
-// One run of each tool, after which it pauses as a measured run does.
+// One run of each form that starts a process, after which it pauses as a
+// measured run does.
 function warmUp(s, commands, options) {
-  for (const c of commands) {
-    const json = join(HYPERFINE_DIR, `${s.name}.${c.id}.warm-up.json`);
+  for (const c of commands.filter((c) => c.form !== "warm")) {
+    const json = join(MEASUREMENTS_DIR, `${s.name}.${c.id}.warm-up.json`);
     hyperfine(`  ${s.name}, ${c.id}: warm-up`, { ...c, runs: 1 }, json, options);
     const [m] = measurementsOf(json);
     if (m.exit_code !== 0) {
       console.warn(`  ${c.id} exited with ${m.exit_code}; refresh excludes/${s.name}.txt?`);
     }
     const seconds = m.time_wall_clock.value;
-    const [command, ...args] = pauseAfter(seconds);
-    execFileSync(command, args);
-    c.runs = Math.min(10, Math.max(1, Math.floor(ROUND_BUDGET_SEC / seconds)));
+    execute(pauseAfter(seconds));
+    c.runs = runsPerRound(seconds);
     c.pause = seconds;
     c.jsons = c.runs === 1 ? [json] : [];
   }
 }
 
-function measure(s, commands, options) {
+// The results by tool, then by form.
+async function measure(s, commands, options) {
   for (let round = 0; round < ROUNDS; round++) {
     for (let turn = 0; turn < commands.length; turn++) {
       const c = commands[(round + turn) % commands.length];
       if (c.jsons.length > round) continue;
-      const json = join(HYPERFINE_DIR, `${s.name}.${c.id}.${round}.json`);
-      const label = `  ${s.name}, ${c.id}: round ${round + 1} of ${ROUNDS}, ${c.runs} runs`;
-      hyperfine(label, c, json, options);
+      const json = join(MEASUREMENTS_DIR, `${s.name}.${c.id}.${round}.json`);
+      const label = `  ${s.name}, ${c.id}: round ${round + 1} of ${ROUNDS}`;
+      if (c.form === "warm") await warmJvm(label, c, json, options);
+      else hyperfine(`${label}, ${c.runs} runs`, c, json, options);
       c.jsons.push(json);
     }
   }
-  return Object.fromEntries(commands.map((c) => [c.id, summarize(c.jsons)]));
+  const results = {};
+  for (const { tool, form, jsons } of commands) (results[tool] ??= {})[form] = summarize(jsons);
+  return results;
 }
 
-function benchScenario(s) {
+async function benchScenario(s) {
   console.log(`${s.name}: ${s.title}`);
   const cwd = join(corpusDir(s), "run");
   // A `stdin` scenario reads its file from `pristine/` and writes nothing, so
@@ -136,12 +188,17 @@ function benchScenario(s) {
   restore(s);
   const source = s.stdin ? join(corpusDir(s), "pristine", s.files[0]) : null;
   const options = source ? { cwd, input: source } : { cwd, prepare: restoreCommand(s) };
-  const commands = Object.entries(TOOLS).map(([id, tool]) => ({
-    id,
-    argv: source ? tool.stdin(s, s.files[0]) : tool.write(s),
-  }));
+  const commands = Object.entries(TOOLS).flatMap(([id, tool]) =>
+    Object.entries(tool.forms).map(([form, command]) => ({
+      id: `${id}.${form}`,
+      tool: id,
+      form,
+      argv: [...command, ...(source ? tool.stdin(s, s.files[0]) : tool.write(s))],
+      jsons: [],
+    })),
+  );
   warmUp(s, commands, options);
-  const results = measure(s, commands, options);
+  const results = await measure(s, commands, options);
   const files = readdirSync(join(corpusDir(s), "pristine"), {
     recursive: true,
     withFileTypes: true,
@@ -161,17 +218,16 @@ function versions() {
   // `java -version` prints to stderr.
   const java = spawnSync("java", ["-version"], { encoding: "utf8" }).stderr;
   return {
-    "google-java-format": GOOGLE_JAVA_FORMAT.version,
-    robusta: ROBUSTA.version,
+    ...Object.fromEntries(Object.entries(TOOLS).map(([id, tool]) => [id, tool.version])),
     java: /version "([^"]+)"/.exec(java)?.[1] ?? "unknown",
   };
 }
 
-function main() {
+async function main() {
   const names = process.argv.slice(2);
   const unknown = names.filter((name) => !SCENARIOS.some((s) => s.name === name));
   if (unknown.length) throw new Error(`Unknown scenario: ${unknown.join(", ")}`);
-  mkdirSync(HYPERFINE_DIR, { recursive: true });
+  mkdirSync(MEASUREMENTS_DIR, { recursive: true });
 
   const now = new Date().toISOString();
   const meta = {
@@ -183,9 +239,11 @@ function main() {
     versions: versions(),
   };
   const selected = SCENARIOS.filter((s) => !names.length || names.includes(s.name));
-  const results = { meta, scenarios: selected.map(benchScenario) };
+  const scenarios = [];
+  for (const s of selected) scenarios.push(await benchScenario(s));
+  const results = { meta, scenarios };
   writeFileSync(join(WORK, "results.json"), `${JSON.stringify(results, null, 2)}\n`);
   console.log(`\n${render(merge([results]))}`);
 }
 
-main();
+await main();

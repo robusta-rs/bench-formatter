@@ -47,50 +47,74 @@ export const ROUND_BUDGET_SEC = Number(process.env.ROUND_BUDGET_SEC ?? 30);
 // The longest pause after a run (see `bench.mjs`).
 export const COOLDOWN_CAP_SEC = 20;
 
-const GJF_VERSION = "2.0.0";
-export const GOOGLE_JAVA_FORMAT = {
-  version: GJF_VERSION,
-  url:
-    "https://github.com/google/google-java-format/releases/download/" +
-    `v${GJF_VERSION}/google-java-format-${GJF_VERSION}-all-deps.jar`,
-  sha256: "c78feb48c549fa7114b7ea11db3b456808f7b371ffe84e6643a44dd2f9588639",
-  jar: join(WORK, "tools", `google-java-format-${GJF_VERSION}.jar`),
-};
+// A warm JVM's first passes are left out until it has made `WARM_UP_PASSES`
+// and spent `WARM_UP_SEC` in them. A large corpus settles by passes, and a
+// single file by time.
+export const WARM_UP_PASSES = 10;
+export const WARM_UP_SEC = 20;
 
-// Robusta's release executable for this machine, by Node.js's platform and
-// architecture: the release's target and the executable's sha256.
-const ROBUSTA_VERSION = "0.2.0";
-const ROBUSTA_TARGETS = {
+// The executables are pinned by Node.js's platform and architecture.
+export const PLATFORM = `${process.platform}-${process.arch}`;
+
+const GJF_VERSION = "2.0.0";
+const GJF_RELEASE = `https://github.com/google/google-java-format/releases/download/v${GJF_VERSION}`;
+const GJF_JAR = {
+  url: `${GJF_RELEASE}/google-java-format-${GJF_VERSION}-all-deps.jar`,
+  sha256: "c78feb48c549fa7114b7ea11db3b456808f7b371ffe84e6643a44dd2f9588639",
+  path: join(WORK, "tools", `google-java-format-${GJF_VERSION}.jar`),
+};
+// Each platform's release asset and its sha256. There is none for darwin-x64.
+const GJF_EXECUTABLES = {
   "darwin-arm64": [
-    "aarch64-apple-darwin",
-    "61dcdb237d5a75b893624e2958e826f9914c4be0c42b47b16465cb62a927fe38",
-  ],
-  "darwin-x64": [
-    "x86_64-apple-darwin",
-    "ebdf62637c7561faad6cb8e204333922b443f5475f5ede34e599a6a44b1fab59",
+    "google-java-format_darwin-arm64",
+    "04b13ad486bcc29ef64f7168c2d3eb330e73ae458610ba5bcf44f6018b655dc4",
   ],
   "linux-arm64": [
-    "aarch64-unknown-linux-musl",
-    "7e738d2c8efc1d0c90e7b5f51c4dff6a92c36e7f9dd47770c96585543f3c6f32",
+    "google-java-format_linux-arm64",
+    "3193ae2e3a32634a45effc9f575005e7adf202699ab4d9d6488ff1a715588d10",
   ],
   "linux-x64": [
-    "x86_64-unknown-linux-musl",
-    "bc5ee840c1e86c42473b0341e5c6cbafa28681ce44418481307a760c17290e7d",
+    "google-java-format_linux-x86-64",
+    "c351f587e6dd1f11836be7296894ea2ab3bd91847dbd14101f4f04d390380fe9",
   ],
 };
-const PLATFORM = `${process.platform}-${process.arch}`;
-const [ROBUSTA_TARGET, ROBUSTA_SHA256] = ROBUSTA_TARGETS[PLATFORM] ?? [];
-export const ROBUSTA = {
-  version: ROBUSTA_VERSION,
-  platform: PLATFORM,
-  // Unset where no executable is pinned, which `setup.mjs` reports.
-  url:
-    ROBUSTA_TARGET &&
-    "https://github.com/robusta-rs/robusta/releases/download/" +
-      `v${ROBUSTA_VERSION}/robusta-${ROBUSTA_TARGET}`,
-  sha256: ROBUSTA_SHA256,
-  bin: join(WORK, "tools", `robusta-${ROBUSTA_VERSION}`, "robusta"),
+const GJF_EXECUTABLE = executable("google-java-format", GJF_VERSION, GJF_RELEASE, GJF_EXECUTABLES);
+
+const ROBUSTA_VERSION = "0.3.0";
+const ROBUSTA_RELEASE = `https://github.com/robusta-rs/robusta/releases/download/robusta_v${ROBUSTA_VERSION}`;
+const ROBUSTA_EXECUTABLES = {
+  "darwin-arm64": [
+    "robusta-aarch64-apple-darwin",
+    "38d9b70b1284383a82c551f4a5567c439e5646dad090fb81cc5dbcf7ea08b42a",
+  ],
+  "darwin-x64": [
+    "robusta-x86_64-apple-darwin",
+    "3a44323a06f305b422a5f684bc37fe0d2f2d22685f62cd0e5d28bf5c028155f9",
+  ],
+  "linux-arm64": [
+    "robusta-aarch64-unknown-linux-musl",
+    "7254b4870fd7db9fbeb7c79b0b90aff89f78d572bedaed6e441a209a4ea59940",
+  ],
+  "linux-x64": [
+    "robusta-x86_64-unknown-linux-musl",
+    "0b43f5b193995d1fc29493340a78fbd9362bb98be0bbd5c9996c4a3fa75aefb7",
+  ],
 };
+const ROBUSTA_EXECUTABLE = executable(
+  "robusta",
+  ROBUSTA_VERSION,
+  ROBUSTA_RELEASE,
+  ROBUSTA_EXECUTABLES,
+);
+
+// The download of a tool's native executable for this machine, or undefined
+// where its release has none.
+function executable(tool, version, release, executables) {
+  if (!executables[PLATFORM]) return undefined;
+  const [asset, sha256] = executables[PLATFORM];
+  const path = join(WORK, "tools", `${tool}-${version}`, tool);
+  return { url: `${release}/${asset}`, sha256, path, mode: 0o755 };
+}
 
 // google-java-format has no configuration and always formats Javadoc, so
 // Robusta's configuration turns on its Javadoc formatting too.
@@ -106,10 +130,34 @@ export const corpusDir = (s) => join(WORK, "corpus", s.name);
 // which takes files but not directories.
 export const fileList = (s) => join(corpusDir(s), "files.txt");
 
-const gjf = ["java", "-jar", GOOGLE_JAVA_FORMAT.jar];
-const robustaFormat = [ROBUSTA.bin, "format", "--fix", `--config=${configFile("robusta")}`];
+// Runs a tool's `java.util.spi.ToolProvider` in one JVM, pass after pass.
+// `packages` are the ones of `jdk.compiler` that the tool uses, which its
+// jar's manifest exports only to `java -jar`.
+const warmJvm = (tool, jar, packages) => [
+  "java",
+  `--class-path=${jar.path}`,
+  ...packages.map((name) => `--add-exports=jdk.compiler/com.sun.tools.javac.${name}=ALL-UNNAMED`),
+  join(ROOT, "WarmJvm.java"),
+  tool,
+];
 
-// Per tool, its display name and the argv that:
+// The ways a tool runs, as the report names them. Every one but `warm` starts
+// a new process for each run.
+export const FORMS = {
+  native: "Native executable",
+  jar: "Jar, cold JVM",
+  warm: "Jar, warm JVM",
+};
+
+// Per tool:
+//
+// - `name` and `version`, as the report shows them
+// - `downloads`: its release files, for `setup.mjs`
+// - `forms`: the start of its command line in each form it is timed in. First
+//   the one that starts a process: `native`, or `jar` where there is no native
+//   executable for this machine
+//
+// and the arguments that follow, the same in every form:
 //
 // - `write(s, path?)` formats `path`, or the whole corpus, in place, run from
 //   the corpus's `run/` directory
@@ -117,12 +165,34 @@ const robustaFormat = [ROBUSTA.bin, "format", "--fix", `--config=${configFile("r
 export const TOOLS = {
   "google-java-format": {
     name: "google-java-format",
-    write: (s, path = `@${fileList(s)}`) => [...gjf, "--replace", path],
-    stdin: (s, path) => [...gjf, `--assume-filename=${path}`, "-"],
+    version: GJF_VERSION,
+    downloads: [GJF_JAR, ...(GJF_EXECUTABLE ? [GJF_EXECUTABLE] : [])],
+    forms: {
+      ...(GJF_EXECUTABLE
+        ? { native: [GJF_EXECUTABLE.path] }
+        : { jar: ["java", "-jar", GJF_JAR.path] }),
+      warm: warmJvm("google-java-format", GJF_JAR, [
+        "api",
+        "code",
+        "file",
+        "parser",
+        "tree",
+        "util",
+      ]),
+    },
+    write: (s, path = `@${fileList(s)}`) => ["--replace", path],
+    stdin: (s, path) => [`--assume-filename=${path}`, "-"],
   },
   robusta: {
     name: "Robusta",
-    write: (s, path = ".") => [...robustaFormat, path],
-    stdin: (s, path) => [...robustaFormat, `--stdin-filepath=${path}`],
+    version: ROBUSTA_VERSION,
+    downloads: ROBUSTA_EXECUTABLE ? [ROBUSTA_EXECUTABLE] : [],
+    forms: ROBUSTA_EXECUTABLE
+      ? {
+          native: [ROBUSTA_EXECUTABLE.path, "format", "--fix", `--config=${configFile("robusta")}`],
+        }
+      : {},
+    write: (s, path = ".") => [path],
+    stdin: (s, path) => [`--stdin-filepath=${path}`],
   },
 };
