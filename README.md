@@ -75,24 +75,72 @@ and how much memory they use doing it. What sets the others' numbers apart:
 
 <!-- BENCHMARK_RESULTS_START -->
 
-- **Run**: 2026-12-21 11:14 UTC, 2 rounds
+- **Run**: 2026-12-30 18:47 UTC, 2 rounds
 - **Machine**: Neoverse-N2, 2 threads · Linux 7.0.0-1020-azure · Node.js v26.15.1
-- **Versions**: google-java-format 2.0.0 · Robusta 0.2.0 · Java 25.0.5.1
-- **Times**: the median wall time of all runs, then the standard deviation as a share of it. ⚠️: at least one run failed
+- **Versions**: google-java-format 2.0.0 · palantir-java-format 2.103.0 · open-java-format 21.2.0 · Prince of Space 2.4.2 · jfmt 0.9.0 · Robusta 0.3.0 · Java 25.0.5.1
+- **Times**: the median wall time of all runs, then the standard deviation as a share of it.
 
 ### Scenarios
 
 | Scenario   | Situation                                                                                                                                                                                                                                                | Java files |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------: |
 | large-file | Editor save: one large file (javac's JavacParser.java, 220 KB). Read from stdin and printed to stdout, the way an editor plugin calls a formatter<br>[openjdk/jdk@6c48f4e](https://github.com/openjdk/jdk/tree/6c48f4ed707bf0b15f9b6098de30db8aae6fa40f) |          1 |
-| library    | Library: Guava. Every Java file of a large, Javadoc-heavy codebase<br>[google/guava@309d377](https://github.com/google/guava/tree/309d377f8178f54af3e2cf893c3c4d2014e537c5)                                                                              |      3,277 |
+| module     | Module: Guava's main source tree. One module of a build, as a build tool's plugin formats it<br>[google/guava@309d377](https://github.com/google/guava/tree/309d377f8178f54af3e2cf893c3c4d2014e537c5)                                                    |        608 |
+| library    | Library: Guava. Every Java file of a large, Javadoc-heavy codebase<br>[google/guava@309d377](https://github.com/google/guava/tree/309d377f8178f54af3e2cf893c3c4d2014e537c5)                                                                              |      3,263 |
 
 ### Time and peak memory (RSS)
 
-| Scenario   |        google-java-format |             Robusta | Robusta speedup |
-| ---------- | ------------------------: | ------------------: | --------------: |
-| large-file |      1.63 s ±4%<br>197 MB | 11 ms ±15%<br>24 MB |          151.5x |
-| library    | 42.74 s ±0.3%<br>1,202 MB | 1.26 s ±3%<br>58 MB |           34.1x |
+#### large-file
+
+| Tool                 | Runs as           |        Time | Peak memory | Robusta speedup |
+| -------------------- | ----------------- | ----------: | ----------: | --------------: |
+| google-java-format   | Native executable |  472 ms ±1% |      152 MB |               - |
+| google-java-format   | Jar, warm JVM     |  141 ms ±5% |           - |           13.0x |
+| palantir-java-format | Native executable |  1.53 s ±3% |      301 MB |               - |
+| palantir-java-format | Jar, warm JVM     |  619 ms ±7% |           - |           57.2x |
+| open-java-format     | Native executable |  405 ms ±2% |      180 MB |               - |
+| open-java-format     | Jar, warm JVM     | 148 ms ±19% |           - |           13.7x |
+| Prince of Space      | Jar, cold JVM     |  2.66 s ±3% |      278 MB |               - |
+| Prince of Space      | Jar, warm JVM     |  644 ms ±6% |           - |           59.5x |
+| jfmt                 | Jar, cold JVM     |      failed |           - |               - |
+| jfmt                 | Jar, warm JVM     |      failed |           - |               - |
+| Robusta              | Native executable |  11 ms ±12% |       22 MB |               - |
+
+- jfmt (Jar, cold JVM; Jar, warm JVM) failed: `<stdin>: error: Formatting did not converge`
+
+#### module
+
+| Tool                 | Runs as           |        Time | Peak memory | Robusta speedup |
+| -------------------- | ----------------- | ----------: | ----------: | --------------: |
+| google-java-format   | Native executable |  7.90 s ±3% |      291 MB |               - |
+| google-java-format   | Jar, warm JVM     |  2.48 s ±3% |           - |            9.0x |
+| palantir-java-format | Native executable | 12.69 s ±2% |      806 MB |               - |
+| palantir-java-format | Jar, warm JVM     |  4.76 s ±6% |           - |           17.3x |
+| open-java-format     | Native executable |  6.52 s ±3% |      347 MB |               - |
+| open-java-format     | Jar, warm JVM     |  2.03 s ±4% |           - |            7.4x |
+| Prince of Space      | Jar, cold JVM     | 13.75 s ±3% |      589 MB |               - |
+| Prince of Space      | Jar, warm JVM     |  3.97 s ±2% |           - |           14.5x |
+| jfmt                 | Jar, cold JVM     | 13.45 s ±2% |      646 MB |               - |
+| jfmt                 | Jar, warm JVM     |  3.89 s ±1% |           - |           14.2x |
+| Robusta              | Native executable |  275 ms ±8% |       60 MB |               - |
+
+#### library
+
+| Tool                 | Runs as           |          Time | Peak memory | Robusta speedup |
+| -------------------- | ----------------- | ------------: | ----------: | --------------: |
+| google-java-format   | Native executable |   54.11 s ±5% |      398 MB |               - |
+| google-java-format   | Jar, warm JVM     |   11.70 s ±3% |           - |           13.6x |
+| palantir-java-format | Native executable |   61.97 s ±3% |    1,282 MB |               - |
+| palantir-java-format | Jar, warm JVM     | 21.70 s ±0.9% |           - |           25.3x |
+| open-java-format     | Native executable |  41.05 s ±16% |      490 MB |               - |
+| open-java-format     | Jar, warm JVM     |   10.76 s ±5% |           - |           12.5x |
+| Prince of Space      | Jar, cold JVM     |   59.61 s ±1% |    1,132 MB |               - |
+| Prince of Space      | Jar, warm JVM     |   33.90 s ±2% |           - |           39.5x |
+| jfmt                 | Jar, cold JVM     |        failed |           - |               - |
+| jfmt                 | Jar, warm JVM     |        failed |           - |               - |
+| Robusta              | Native executable |    859 ms ±3% |       64 MB |               - |
+
+- jfmt (Jar, cold JVM; Jar, warm JVM) failed: `futures/listenablefuture1/src/com/google/common/util/concurrent/ListenableFuture.java:126: error: duplicate class: com.google.common.util.concurrent.ListenableFuture`
 
 <!-- BENCHMARK_RESULTS_END -->
 
