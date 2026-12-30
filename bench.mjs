@@ -14,9 +14,11 @@
 //   one run's writes and heat do not slow the next.
 // - A warm JVM has `warmJvm` in hyperfine's place. Every round starts a new
 //   JVM and warms it up first (`WARM_UP_PASSES`, `WARM_UP_SEC`).
+// - A form's first failed run is its last on the scenario. Its results are then
+//   the error, without a time.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { availableParallelism, cpus, release, type } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -51,7 +53,8 @@ const execute = ([command, ...args]) => execFileSync(command, args);
 // How many runs of `seconds` fit in a round, between 1 and 10.
 const runsPerRound = (seconds) => Math.min(10, Math.max(1, Math.floor(ROUND_BUDGET_SEC / seconds)));
 
-// Runs `argv` `runs` times under hyperfine, which writes the measurements to `json`.
+// Runs `argv` `runs` times under hyperfine, which writes the measurements to
+// `json`. Returns the error when a run failed.
 function hyperfine(label, { argv, runs, pause }, json, { cwd, prepare, input }) {
   const started = performance.now();
   process.stdout.write(label);
@@ -75,35 +78,58 @@ function hyperfine(label, { argv, runs, pause }, json, { cwd, prepare, input }) 
   process.stderr.write(result.stderr ?? "");
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`hyperfine exited with ${result.status}`);
+  if (measurementsOf(json).every((m) => m.exit_code === 0)) return undefined;
+  // hyperfine keeps no output, so one more run shows why it failed.
+  if (prepare) execute(prepare);
+  const [command, ...rest] = argv;
+  const { stderr } = spawnSync(command, rest, {
+    cwd,
+    encoding: "utf8",
+    input: input && readFileSync(input),
+    stdio: ["pipe", "ignore", "pipe"],
+  });
+  return firstError(stderr, cwd);
+}
+
+// The first line a failed tool printed to stderr, with paths relative to the corpus.
+function firstError(stderr, cwd) {
+  const line = stderr.split("\n").find((text) => text.trim());
+  return (line ?? "no error message").trim().replaceAll(`${realpathSync(cwd)}/`, "");
 }
 
 // Runs `argv`, a `warm` form, in one JVM: first the warm-up passes, then as many
 // as fit in a round, which it writes to `json` as hyperfine writes its runs.
-// Only formatting is timed, not the restores and pauses.
+// Only formatting is timed, not the restores and pauses. Ends at the first
+// failed pass, and returns its error.
 async function warmJvm(label, { argv: [command, ...args] }, json, { cwd, prepare, input }) {
   const started = performance.now();
   process.stdout.write(label);
-  const jvm = spawn(command, args, { cwd, stdio: ["pipe", "pipe", "inherit"] });
+  const jvm = spawn(command, args, { cwd, stdio: ["pipe", "pipe", "pipe"] });
+  let stderr = "";
+  jvm.stderr.setEncoding("utf8").on("data", (text) => (stderr += text));
+  let failed = false;
   const lines = createInterface({ input: jvm.stdout })[Symbol.asyncIterator]();
   const pass = async () => {
     if (prepare) execute(prepare);
     jvm.stdin.write(`${input ?? "/dev/null"}\n`);
     const { value, done } = await lines.next();
-    if (done) throw new Error("The JVM exited during a pass");
+    if (done) throw new Error(`The JVM exited during a pass:\n${stderr}`);
     const [exitCode, nanoseconds] = value.split(" ").map(Number);
+    failed ||= exitCode !== 0;
     return { time_wall_clock: { value: nanoseconds / 1e9 }, exit_code: exitCode };
   };
   const seconds = (measurement) => measurement.time_wall_clock.value;
 
   const warmUp = [];
+  const measurements = [];
   let spent = 0;
-  while (warmUp.length < WARM_UP_PASSES || spent < WARM_UP_SEC) {
+  while (!failed && (warmUp.length < WARM_UP_PASSES || spent < WARM_UP_SEC)) {
     warmUp.push(await pass());
     spent += seconds(warmUp.at(-1));
   }
   execute(pauseAfter(seconds(warmUp.at(-1))));
-  const measurements = [];
-  for (let left = runsPerRound(seconds(warmUp.at(-1))); left > 0; left--) {
+  const runs = runsPerRound(seconds(warmUp.at(-1)));
+  while (!failed && measurements.length < runs) {
     measurements.push(await pass());
     execute(pauseAfter(seconds(measurements.at(-1))));
   }
@@ -112,6 +138,7 @@ async function warmJvm(label, { argv: [command, ...args] }, json, { cwd, prepare
   writeFileSync(json, JSON.stringify({ warmUp, results: [{ measurements }] }));
   const counts = `${measurements.length} runs after ${warmUp.length} to warm up`;
   console.log(`, ${counts}, in ${((performance.now() - started) / 1000).toFixed(1)} s`);
+  return failed ? firstError(stderr, cwd) : undefined;
 }
 
 const measurementsOf = (json) => JSON.parse(readFileSync(json, "utf8")).results[0].measurements;
@@ -130,12 +157,12 @@ function deviation(values) {
   return Math.sqrt(squares / (values.length - 1));
 }
 
-function summarize(jsons) {
+function summarize({ jsons, error }) {
+  if (error) return { error };
   const measurements = jsons.flatMap(measurementsOf);
   const wall = measurements.map((m) => m.time_wall_clock.value);
   return {
     runs: measurements.length,
-    failures: measurements.filter((m) => m.exit_code !== 0).length,
     wall: { median: median(wall), stddev: deviation(wall) },
     // A warm JVM's passes share one process, so they have no peak of their own.
     rss: measurements[0].memory_peak_resident
@@ -149,12 +176,12 @@ function summarize(jsons) {
 function warmUp(s, commands, options) {
   for (const c of commands.filter((c) => c.form !== "warm")) {
     const json = join(MEASUREMENTS_DIR, `${s.name}.${c.id}.warm-up.json`);
-    hyperfine(`  ${s.name}, ${c.id}: warm-up`, { ...c, runs: 1 }, json, options);
-    const [m] = measurementsOf(json);
-    if (m.exit_code !== 0) {
-      console.warn(`  ${c.id} exited with ${m.exit_code}; refresh excludes/${s.name}.txt?`);
+    c.error = hyperfine(`  ${s.name}, ${c.id}: warm-up`, { ...c, runs: 1 }, json, options);
+    if (c.error) {
+      console.warn(`  ${c.id} failed: ${c.error}`);
+      continue;
     }
-    const seconds = m.time_wall_clock.value;
+    const seconds = measurementsOf(json)[0].time_wall_clock.value;
     execute(pauseAfter(seconds));
     c.runs = runsPerRound(seconds);
     c.pause = seconds;
@@ -167,16 +194,19 @@ async function measure(s, commands, options) {
   for (let round = 0; round < ROUNDS; round++) {
     for (let turn = 0; turn < commands.length; turn++) {
       const c = commands[(round + turn) % commands.length];
-      if (c.jsons.length > round) continue;
+      if (c.error || c.jsons.length > round) continue;
       const json = join(MEASUREMENTS_DIR, `${s.name}.${c.id}.${round}.json`);
       const label = `  ${s.name}, ${c.id}: round ${round + 1} of ${ROUNDS}`;
-      if (c.form === "warm") await warmJvm(label, c, json, options);
-      else hyperfine(`${label}, ${c.runs} runs`, c, json, options);
+      c.error =
+        c.form === "warm"
+          ? await warmJvm(label, c, json, options)
+          : hyperfine(`${label}, ${c.runs} runs`, c, json, options);
+      if (c.error) console.warn(`  ${c.id} failed: ${c.error}`);
       c.jsons.push(json);
     }
   }
   const results = {};
-  for (const { tool, form, jsons } of commands) (results[tool] ??= {})[form] = summarize(jsons);
+  for (const c of commands) (results[c.tool] ??= {})[c.form] = summarize(c);
   return results;
 }
 

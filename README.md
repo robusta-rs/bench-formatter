@@ -1,16 +1,25 @@
 # Java Formatter Benchmark
 
-How long [Robusta](https://github.com/robusta-rs/robusta) and
-[google-java-format](https://github.com/google/google-java-format) take to format real Java code,
-and how much memory they use doing it.
+How long [Robusta](https://github.com/robusta-rs/robusta) and five other Java formatters take to format real Java code,
+and how much memory they use doing it. What sets the others' numbers apart:
+
+- [google-java-format](https://github.com/google/google-java-format): parses with the JDK's own compiler, javac,
+  as every tool here but Prince of Space and Robusta does
+- [palantir-java-format](https://github.com/palantir/palantir-java-format): a fork of google-java-format for lines of 120 columns
+- [open-java-format](https://github.com/openjavaformat/open-java-format): a fork of palantir-java-format
+- [Prince of Space](https://github.com/space-format/prince-of-space): parses with JavaParser,
+  and formats a file again until the result no longer changes
+- [jfmt](https://github.com/Netflix/jfmt): Netflix's fork of google-java-format. It also formats a file until the result no longer changes,
+  and has javac resolve the imports of all files together first
 
 ## Method
 
 **Files**
 
 - Every scenario takes its files from a public repository at a fixed commit, set in [`config.mjs`](./config.mjs)
-- A scenario formats the files it names, or else every tracked `.java` file of at most 512 KiB,
-  leaving out those either tool fails on ([`excludes/`](./excludes))
+- A scenario formats the files it names, or else every tracked `.java` file of at most 512 KiB
+  in the repository or in one directory of it. Of the latter, a file that any of the tools cannot format by itself
+  is left out for all of them ([`excludes/`](./excludes))
 
 **Runs**
 
@@ -27,17 +36,31 @@ and how much memory they use doing it.
 
 **Tools**
 
-- Each tool runs as the native executable of its release, in a new process for each run, as on the command line
-- google-java-format also runs in a warm JVM, as in a Gradle daemon or an IDE:
-  its release jar's command line ([`ToolProvider`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/spi/ToolProvider.html))
-  is called again and again in one process of the `java` found on `PATH`, with the same arguments on the same files.
+- Each tool runs as the native executable of its release, in a new process for each run, as on the command line.
+  Prince of Space and jfmt publish none, and others none for some machines: there a jar starts a new, cold JVM for each run
+- Every tool but Robusta also runs in a warm JVM, as in a Gradle daemon or an IDE:
+  the command line in its published jar is called again and again in one process of the `java` found on `PATH`,
+  with the same arguments on the same files.
   A pass reads and writes the files as a process does, but does not include starting the JVM or warming it up
-- Where a release has no native executable for the machine, its jar starts a new, cold JVM for each run instead
+- palantir-java-format is published as a library, without a runnable jar, so its JVM gets the library and its dependencies
 - Robusta is timed only as a process, so its times always include starting it
-- Both format Javadoc and sort imports; google-java-format also removes unused imports and applies its other default cleanups
-- Robusta reads only the configuration passed with `--config`, so no `robusta.yaml` near the files applies;
-  google-java-format has no configuration
-- The outputs differ, and are not compared
+- Every tool runs in its own default style; for palantir-java-format's command line that takes `--palantir`.
+  Prince of Space is told to read Java 25, since it reads Java 17 by default
+- Robusta reads only the configuration passed with `--config`, so no `robusta.yaml` near the files applies.
+  It turns on Javadoc formatting, which gives Robusta more to do
+- jfmt fails on the whole of a repository in which two files declare the same class, as Guava's do,
+  or which needs other libraries, as Guava's tests do. The `module` scenario is there to time it too:
+  one module, which it formats without those libraries, leaving wildcard imports and qualified names as they are
+- The outputs differ, and are not compared. What each tool does in these runs, besides laying out the code:
+
+| Tool                 | Javadoc                                                            | Sorts imports | Removes unused imports | Other rewrites                                                                                                                                                                                                                                                                                               |
+| -------------------- | ------------------------------------------------------------------ | ------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| google-java-format   | Formats it                                                         | Yes           | Yes                    | Orders modifiers, wraps line comments, splits long strings, removes stray semicolons, empty annotation parentheses and the parentheses around a lambda's only parameter                                                                                                                                      |
+| palantir-java-format | Only indents it                                                    | Yes           | Yes                    | Orders modifiers, wraps line comments, splits long strings                                                                                                                                                                                                                                                   |
+| open-java-format     | Only indents it                                                    | Yes           | Yes                    | Orders modifiers, wraps line comments, splits long strings and joins short ones                                                                                                                                                                                                                              |
+| Prince of Space      | Only indents it, and spreads one line over three                   | No            | No                     | Adds braces around single statements, splits long strings, removes stray semicolons between members, trailing commas and empty annotation parentheses, moves an array's brackets to its type and the annotations of fields and types before their modifiers, writes most Unicode escapes as their characters |
+| jfmt                 | Formats a comment with a line past 80 columns, only indents others | Yes           | Yes                    | Orders modifiers, adds braces around single statements                                                                                                                                                                                                                                                       |
+| Robusta              | Formats it                                                         | Yes           | No                     | Adds trailing commas to the array initializers and enums it breaks, removes them from others                                                                                                                                                                                                                 |
 
 **Numbers**
 
@@ -45,7 +68,8 @@ and how much memory they use doing it.
   [`WarmJvm.java`](./WarmJvm.java) measures the wall time of each pass in a warm JVM, which has no peak memory of its own
 - A time is the median of every run over all rounds, with the runs' standard deviation
 - "Robusta speedup" compares Robusta with the other tool's best time, warm JVM included, and stands in that time's row.
-  It is never taken from a cold JVM, nor from a form in which a run failed
+  It is never taken from a cold JVM
+- A tool that exits with an error has no time in that scenario. Its error stands below the table
 
 ## Results
 
@@ -74,7 +98,8 @@ and how much memory they use doing it.
 
 ## Run
 
-Requires Node.js 22.18 or later, [hyperfine](https://github.com/sharkdp/hyperfine) 2, `rsync`, and a JDK 21 or later.
+Requires Node.js 22.18 or later, [hyperfine](https://github.com/sharkdp/hyperfine) 2, `rsync`, and a JDK 25 on `PATH`:
+jfmt needs 25 or later, and palantir-java-format's library does not run on 27.
 
 ```bash
 pnpm run bench                      # setup.mjs, then bench.mjs: times every scenario

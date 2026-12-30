@@ -4,14 +4,17 @@
 //   node setup.mjs --refresh-excludes [scenario...]
 //
 // `--refresh-excludes` rewrites `excludes/<scenario>.txt` with the files a
-// compared tool cannot format. Run it after changing a scenario's `sha`.
+// compared tool cannot format. Run it after changing a scenario's `sha`. A
+// scenario that names its `files` excludes none.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  closeSync,
   copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -57,7 +60,8 @@ async function download({ url, sha256, path, mode = 0o644 }) {
 async function downloadTools() {
   for (const { name, downloads, forms } of Object.values(TOOLS)) {
     if (!Object.keys(forms).length) throw new Error(`${name} has no executable for ${PLATFORM}`);
-    for (const file of downloads) await download(file);
+    // One is undefined where a tool has no native executable for this machine.
+    for (const file of downloads.filter(Boolean)) await download(file);
   }
 }
 
@@ -96,7 +100,7 @@ function readExcludes(s) {
 // already in it.
 function corpusFiles(s, repo, excludes) {
   if (s.files) return s.files;
-  return git(repo, "ls-files", "-z", "--", "*.java")
+  return git(repo, "ls-files", "-z", "--", s.dir ? `${s.dir}/*.java` : "*.java")
     .split("\0")
     .filter((path) => {
       if (path === "" || excludes.has(path)) return false;
@@ -106,8 +110,8 @@ function corpusFiles(s, repo, excludes) {
 }
 
 // Copies the corpus to `pristine/`, which `restore` copies to `run/` before
-// each run, and lists it for google-java-format. Kept while the commit and
-// the files stay the same.
+// each run, and lists it for the tools that take files. Kept while the commit
+// and the files stay the same.
 function prepareCorpus(s, repo, excludes = readExcludes(s)) {
   const files = corpusFiles(s, repo, excludes);
   const dir = corpusDir(s);
@@ -138,27 +142,27 @@ export function restore(s) {
   execFileSync(command, args);
 }
 
-// Formats each file in place with each tool's process, as `bench.mjs` formats
-// the whole corpus, and excludes the files a tool exits with an error on. A `stdin`
-// scenario's file is checked the same way.
+// Formats each file by itself from stdin with each tool's process, and excludes
+// the files a tool exits with an error on.
 async function refreshExcludes(s, repo) {
   const files = prepareCorpus(s, repo, new Set());
-  restore(s);
-  const cwd = join(corpusDir(s), "run");
+  const cwd = join(corpusDir(s), "pristine");
   const failures = new Map();
   const queue = [...files];
   // A tool that cannot start fails the refresh rather than excluding every file.
-  const exitCode = ([command, ...args]) =>
+  const exitCode = ([command, ...args], path) =>
     new Promise((resolve, reject) => {
-      spawn(command, args, { cwd, stdio: "ignore" }).on("error", reject).on("close", resolve);
+      const input = openSync(join(cwd, path));
+      spawn(command, args, { cwd, stdio: [input, "ignore", "ignore"] })
+        .on("error", reject)
+        .on("close", resolve);
+      closeSync(input);
     });
   const work = async () => {
     for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
-      const original = readFileSync(join(cwd, path));
       for (const [id, tool] of Object.entries(TOOLS)) {
-        writeFileSync(join(cwd, path), original);
         const [command] = Object.values(tool.forms);
-        if ((await exitCode([...command, ...tool.write(s, path)])) !== 0) {
+        if ((await exitCode([...command, ...tool.stdin(s, path)], path)) !== 0) {
           failures.set(path, [...(failures.get(path) ?? []), id]);
         }
       }
@@ -182,7 +186,7 @@ async function main() {
   await downloadTools();
   for (const s of SCENARIOS.filter((s) => !names.length || names.includes(s.name))) {
     const repo = checkout(s);
-    if (refresh) await refreshExcludes(s, repo);
+    if (refresh && !s.files) await refreshExcludes(s, repo);
     prepareCorpus(s, repo);
   }
 }

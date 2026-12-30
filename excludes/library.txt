@@ -1,0 +1,14 @@
+android/guava-testlib/test/com/google/common/collect/testing/IteratorTesterTest.java  # jfmt
+android/guava-tests/test/com/google/common/base/PreconditionsTest.java  # jfmt
+android/guava-tests/test/com/google/common/collect/PeekingIteratorTest.java  # jfmt
+android/guava-tests/test/com/google/common/math/MathPreconditionsTest.java  # jfmt
+android/guava/src/com/google/common/base/Defaults.java  # jfmt
+android/guava/src/com/google/common/util/concurrent/GwtFluentFutureCatchingSpecialization.java  # jfmt
+android/guava/src/com/google/common/util/concurrent/GwtFuturesCatchingSpecialization.java  # jfmt
+guava-testlib/test/com/google/common/collect/testing/IteratorTesterTest.java  # jfmt
+guava-tests/test/com/google/common/base/PreconditionsTest.java  # jfmt
+guava-tests/test/com/google/common/collect/PeekingIteratorTest.java  # jfmt
+guava-tests/test/com/google/common/math/MathPreconditionsTest.java  # jfmt
+guava/src/com/google/common/base/Defaults.java  # jfmt
+guava/src/com/google/common/util/concurrent/GwtFluentFutureCatchingSpecialization.java  # jfmt
+guava/src/com/google/common/util/concurrent/GwtFuturesCatchingSpecialization.java  # jfmt
