@@ -18,8 +18,6 @@ concurrency:
 jobs:
   bench:
     uses: ./.github/workflows/ci.yml
-    permissions:
-      contents: read
 
   # config.mjs pins the tools and the scenarios, so a push that changes it changes the results.
   # Read from the compare API, which lists every file a push changed.

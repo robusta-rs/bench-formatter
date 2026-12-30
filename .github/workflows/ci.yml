@@ -9,9 +9,7 @@ on:
     paths-ignore:
       - "README.md"
 
-# Checking out a private repository takes read access
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
