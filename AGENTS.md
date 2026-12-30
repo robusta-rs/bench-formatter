@@ -41,7 +41,7 @@ It is outside any git repository, so no ignore file hides a corpus file from a t
 - A tool that runs on the JVM is also timed in a warm one: its own command-line entry point, with the same arguments,
   so that it reads and writes the files and starts its threads in the timed part
 - A warm JVM's passes count only after `WARM_UP_PASSES` and `WARM_UP_SEC`;
-  each JVM's warm-up passes stay in `measurements/` under `$BENCH_WORK_DIR`, to check that it has settled
+  each JVM's warm-up passes stay in `measurements/` under `$BENCH_WORK_DIR` and in CI's artifacts, to check that it has settled
 - A speedup compares Robusta's whole process with the other tool's best time, warm JVM included,
   never with a cold JVM or a form in which a run failed
 - A corpus holds only Java files, so no configuration comes with them from their repository

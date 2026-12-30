@@ -51,7 +51,7 @@ export const COOLDOWN_CAP_SEC = 20;
 // and spent `WARM_UP_SEC` in them. A large corpus settles by passes, and a
 // single file by time.
 export const WARM_UP_PASSES = 10;
-export const WARM_UP_SEC = 10;
+export const WARM_UP_SEC = 20;
 
 // The executables are pinned by Node.js's platform and architecture.
 export const PLATFORM = `${process.platform}-${process.arch}`;

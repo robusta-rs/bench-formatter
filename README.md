@@ -21,7 +21,7 @@ and how much memory they use doing it.
 - The tools never run side by side, and the order they take turns in changes with each round
 - Between runs, `sync` and then an idle wait as long as the last run (20 s at most)
   let disk writes settle and the processor cool down
-- A warm JVM starts anew in each round. Its first passes are left out: at least 10, and at least 10 seconds of formatting.
+- A warm JVM starts anew in each round. Its first passes are left out: at least 10, and at least 20 seconds of formatting.
   Then as many passes count as fit in the round's budget, again up to 10, each with the same restore before it and wait after it
 - On CI, every scenario has a runner of its own, so compare the tools within a scenario, not one scenario with another
 
